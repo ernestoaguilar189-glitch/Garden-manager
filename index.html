@@ -1,0 +1,180 @@
+ 
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Garden Manager</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:18px;background:#101714;color:#edf5ef;font:16px system-ui;max-width:800px;margin:auto}
+h1{color:#a4e0a5;font-size:26px}
+h2{font-size:20px}
+small{color:#a0b5a8}
+nav{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:20px 0}
+button,input,select{font:inherit;border:1px solid #395044;border-radius:10px;padding:12px;background:#1c2a23;color:#edf5ef}
+button{cursor:pointer}
+button.active,button[type=submit]{background:#a4e0a5;color:#102218}
+section,article{background:#19251e;border:1px solid #304238;border-radius:14px;padding:15px;margin:12px 0}
+form{display:grid;gap:10px}
+label{display:grid;gap:5px;color:#b9cbbf}
+input,select{width:100%;min-width:0}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.stats article{margin:0}
+.num{font-size:24px;color:#a4e0a5;margin-top:8px}
+p{overflow-wrap:anywhere}
+.danger{color:#ffb0a5}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<header>
+<h1>🌿 Garden Manager</h1>
+<small>Tu negocio bajo control · v1.0</small>
+</header>
+<nav id="menu"></nav>
+<main id="app"></main>
+<script>
+const $=id=>document.getElementById(id);
+const key="garden-manager-v1";
+const empty=()=>({clientes:[],pagos:[],gastos:[],cotizaciones:[],calendario:[]});
+let db=empty();
+try{
+const saved=localStorage.getItem(key);
+if(saved)db=JSON.parse(saved);
+}catch(e){alert("No se pudieron recuperar los datos.")}
+let page="Inicio";
+let editId=null;
+const days=["Lunes","Martes","Miércoles","Jueves","Viernes","Sábado"];
+const tabs=["Inicio","Clientes","Rutas","Cobros","Gastos","Cotizaciones","Calendario","Respaldo"];
+const money=n=>Number(n||0).toLocaleString("en-US",{style:"currency",currency:"USD"});
+const today=()=>new Date().toLocaleDateString("en-CA");
+const month=()=>today().slice(0,7);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function save(){
+try{localStorage.setItem(key,JSON.stringify(db));return true}
+catch(e){alert("No se pudo guardar. Exporta un respaldo.");return false}
+}
+function go(p){page=p;editId=null;render()}
+function field(name,label,type="text",value="",opts=[]){
+let input=type==="select"?
+`<select name="${name}">${opts.map(o=>{let v=Array.isArray(o)?o[0]:o;let t=Array.isArray(o)?o[1]:o;return `<option value="${esc(v)}" ${String(v)===String(value)?"selected":""}>${esc(t)}</option>`}).join("")}</select>`:
+`<input name="${name}" type="${type}" value="${esc(value)}" ${type==="number"?'min="0" step="0.01"':""} ${["nombre","monto","fecha","trabajo"].includes(name)?"required":""}>`;
+return `<label>${label}${input}</label>`;
+}
+function form(k,fields){
+return `<section><form onsubmit="submitData(event,'${k}')">${fields}<button type="submit">${editId?"Guardar cambios":"Agregar registro"}</button>${editId?'<button type="button" onclick="go(page)">Cancelar</button>':""}</form></section>`;
+}
+function submitData(e,k){
+e.preventDefault();
+let r=Object.fromEntries(new FormData(e.target));
+r.id=editId||String(Date.now());
+if(editId)db[k]=db[k].map(x=>x.id===editId?r:x);
+else db[k].push(r);
+save();editId=null;render();
+}
+function edit(k,id){editId=id;render();window.scrollTo(0,0)}
+function remove(k,id){
+if(!confirm("¿Eliminar este registro?"))return;
+db[k]=db[k].filter(x=>x.id!==id);save();render();
+}
+function actions(k,id){
+return `<div class="actions"><button onclick="edit('${k}','${id}')">Editar</button><button class="danger" onclick="remove('${k}','${id}')">Eliminar</button></div>`;
+}
+function list(k,fn){
+return db[k].length?db[k].map(r=>`<article>${fn(r)}${actions(k,r.id)}</article>`).join(""):"<p>Sin registros todavía.</p>";
+}
+function clientName(id){
+return db.clientes.find(c=>c.id===id)?.nombre||"Cliente eliminado";
+}
+function paid(c){
+return db.pagos.filter(p=>p.cliente===c.id&&p.periodo===month()).reduce((s,p)=>s+Number(p.monto),0);
+}
+function render(){
+$("menu").innerHTML=tabs.map(t=>`<button class="${page===t?"active":""}" onclick="go('${t}')">${t}</button>`).join("");
+let h="";
+if(page==="Inicio"){
+let inc=db.pagos.filter(p=>p.fecha.startsWith(month())).reduce((s,p)=>s+Number(p.monto),0);
+let exp=db.gastos.filter(p=>p.fecha.startsWith(month())).reduce((s,p)=>s+Number(p.monto),0);
+let pending=db.clientes.reduce((s,c)=>s+Math.max(0,Number(c.mensualidad)-paid(c)),0);
+h=`<h2>Panel financiero · ${month()}</h2><div class="stats">${[["Ingresos",inc],["Gastos",exp],["Ganancia",inc-exp],["Pendiente",pending]].map(a=>`<article><small>${a[0]}</small><div class="num">${money(a[1])}</div></article>`).join("")}</div><section>Clientes registrados: ${db.clientes.length}</section><section><h2>Mensualidades pendientes</h2>${db.clientes.filter(c=>Number(c.mensualidad)>paid(c)).map(c=>`<p>${esc(c.nombre)} — ${money(Number(c.mensualidad)-paid(c))}</p>`).join("")||"Sin pendientes"}</section>`;
+}
+if(page==="Clientes"){
+let r=db.clientes.find(x=>x.id===editId)||{};
+h="<h2>Clientes</h2>"+form("clientes",
+field("nombre","Nombre","text",r.nombre)+
+field("direccion","Dirección","text",r.direccion)+
+field("telefono","Teléfono","tel",r.telefono)+
+field("dia","Día de servicio","select",r.dia,days)+
+field("mensualidad","Mensualidad ($)","number",r.mensualidad||0))+
+list("clientes",c=>`<strong>${esc(c.nombre)}</strong><p>${esc(c.direccion)}<br>${esc(c.telefono)}</p><p>${esc(c.dia)} · ${money(c.mensualidad)}/mes</p>`);
+}
+if(page==="Rutas"){
+h="<h2>Rutas semanales</h2>"+days.map(d=>`<section><h2>${d}</h2>${db.clientes.filter(c=>c.dia===d).map(c=>`<article><strong>${esc(c.nombre)}</strong><p>${esc(c.direccion)}</p><a style="color:#a4e0a5" href="https://maps.apple.com/?q=${encodeURIComponent(c.direccion)}" target="_blank" rel="noopener">Ver dirección en Mapas</a></article>`).join("")||"Sin clientes"}</section>`).join("");
+}
+if(page==="Cobros"){
+let r=db.pagos.find(x=>x.id===editId)||{};
+h="<h2>Registro de pagos</h2>";
+if(db.clientes.length)h+=form("pagos",
+field("cliente","Cliente","select",r.cliente,db.clientes.map(c=>[c.id,c.nombre]))+
+field("periodo","Mes que paga","month",r.periodo||month())+
+field("fecha","Fecha de pago","date",r.fecha||today())+
+field("monto","Monto ($)","number",r.monto)+
+field("metodo","Método","select",r.metodo,["Cheque","Efectivo","Zelle","Transferencia","Otro"])+
+field("cheque","Número de cheque","text",r.cheque));
+else h+="<p>Primero registra un cliente.</p>";
+h+=list("pagos",p=>`<strong>${esc(clientName(p.cliente))} · ${money(p.monto)}</strong><p>${esc(p.fecha)} · Mes: ${esc(p.periodo)}<br>${esc(p.metodo)} ${esc(p.cheque)}</p>`);
+}
+if(page==="Gastos"){
+let r=db.gastos.find(x=>x.id===editId)||{};
+h="<h2>Gastos del negocio</h2>"+form("gastos",
+field("categoria","Categoría","select",r.categoria,["Gasolina","Salarios","Equipo","Mantenimiento","Materiales","Otros"])+
+field("monto","Monto ($)","number",r.monto)+
+field("fecha","Fecha","date",r.fecha||today())+
+field("nota","Descripción","text",r.nota))+
+list("gastos",r=>`<strong>${esc(r.categoria)} · ${money(r.monto)}</strong><p>${esc(r.fecha)} · ${esc(r.nota)}</p>`);
+}
+if(page==="Cotizaciones"){
+let r=db.cotizaciones.find(x=>x.id===editId)||{};
+h="<h2>Trabajos adicionales</h2>"+form("cotizaciones",
+field("nombre","Cliente","text",r.nombre)+
+field("trabajo","Descripción del trabajo","text",r.trabajo)+
+field("monto","Precio ($)","number",r.monto)+
+field("fecha","Fecha","date",r.fecha||today())+
+field("estado","Estado","select",r.estado,["Pendiente","Aceptada","Rechazada","Completada"]))+
+list("cotizaciones",r=>`<strong>${esc(r.nombre)} · ${money(r.monto)}</strong><p>${esc(r.trabajo)}<br>${esc(r.estado)} · ${esc(r.fecha)}</p>`);
+}
+if(page==="Calendario"){
+let r=db.calendario.find(x=>x.id===editId)||{};
+h="<h2>Calendario</h2>"+form("calendario",
+field("nombre","Evento","text",r.nombre)+
+field("tipo","Tipo","select",r.tipo,["Vacaciones","Festivo","Trabajo adicional","Otro"])+
+field("fecha","Desde","date",r.fecha||today())+
+field("fin","Hasta","date",r.fin||today()))+
+list("calendario",r=>`<strong>${esc(r.nombre)}</strong><p>${esc(r.tipo)}<br>${esc(r.fecha)} — ${esc(r.fin)}</p>`);
+}
+if(page==="Respaldo"){
+h=`<h2>Copias de seguridad</h2><section><p>Los datos se guardan en este navegador. Exporta respaldos regularmente.</p><button onclick="backup()">Exportar respaldo</button></section><section><label>Restaurar respaldo<input type="file" accept=".json,application/json" onchange="restore(event)"></label><p>Restaurar reemplaza los datos actuales.</p></section>`;
+}
+$("app").innerHTML=h;
+}
+function backup(){
+const url=URL.createObjectURL(new Blob([JSON.stringify(db,null,2)],{type:"application/json"}));
+const a=document.createElement("a");
+a.href=url;a.download="GardenManager-"+today()+".json";a.click();
+setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+async function restore(e){
+try{
+let data=JSON.parse(await e.target.files[0].text());
+if(!Object.keys(empty()).every(k=>Array.isArray(data[k])&&data[k].every(r=>r&&typeof r.id==="string"&&/^\d+$/.test(r.id))))throw Error();
+if(confirm("¿Reemplazar todos los datos actuales?")){
+db=data;save();render();
+}
+}catch(err){alert("Archivo de respaldo inválido.")}
+}
+render();
+</script>
+</body>
+</html>
